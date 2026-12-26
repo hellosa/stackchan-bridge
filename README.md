@@ -29,6 +29,7 @@ stackchan-bridge/
 │   ├── default.json   # 通用 AI 桌面伙伴
 │   └── poker.json     # 德州扑克示例
 ├── mediamtx.yml       # MediaMTX 配置（RTMP 收流 + WebRTC 播放，all_others 允许任意路径）
+├── firmware/          # CoreS3 极简接收端固件（PlatformIO，见 firmware/README.md）
 ├── start.sh / stop.sh
 └── .env.example
 ```
@@ -162,6 +163,10 @@ Stack-chan 回传：
 - 顶部：「场景预设」下拉框（选择会记在浏览器 localStorage，否则使用服务端 `default_preset`）和推流地址。
 - 左侧：实时视频；「刷新视频」「手动静音」「发声时自动防回声静音」。
 - 右侧：Stack-chan 在线状态、豆包 Key 状态、当前预设、本机试听开关（Stack-chan 离线时默认由网页播放语音）、当前预设的动作按钮和常用台词、台词输入框（回车发送）、最近发送记录。
+## Stack-chan 固件
+
+`firmware/` 是 CoreS3 极简接收端：连上 `/ws/stackchan`，收到 `speak` 后换表情、亮灯、动舵机并播放 `audio_url` 的 WAV，播完回 `done`。编译、配置和刷写见 [firmware/README.md](firmware/README.md)。
+
 ## Roadmap
 
 - [x] **Phase 1：通用桥接原型（当前版本）**
