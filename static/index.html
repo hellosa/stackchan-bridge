@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Stack-chan Bridge 控制台</title>
+<style>
+  :root { --bg:#0b0f14; --panel:#141b24; --fg:#f5f7fa; --muted:#9fb0c3; --accent:#ffd400; --ok:#22c55e; --bad:#ef4444; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family:-apple-system,"PingFang SC","Helvetica Neue",Arial,sans-serif; }
+  body { display:flex; gap:14px; padding:14px; }
+  .left { flex: 1.25; display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .right { flex: 1; display:flex; flex-direction:column; gap:12px; min-width:420px; max-width:640px; }
+  h1 { font-size:22px; margin:0; letter-spacing:1px; }
+  .panel { background:var(--panel); border:2px solid #263244; border-radius:12px; padding:12px; }
+  .video-wrap { position:relative; flex:1; background:#000; border:3px solid #263244; border-radius:12px; overflow:hidden; min-height:360px; }
+  .video-wrap iframe { width:100%; height:100%; border:0; display:block; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button { font:inherit; cursor:pointer; border-radius:10px; border:2px solid #3a4a60; background:#1e2937; color:var(--fg); padding:8px 12px; font-weight:700; }
+  button:hover { filter:brightness(1.2); }
+  button.on { background:var(--accent); color:#111; border-color:var(--accent); }
+  .toolbar button { font-size:16px; }
+  .status { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:16px; }
+  .status b { color:var(--muted); font-weight:600; }
+  .dot { display:inline-block; width:14px; height:14px; border-radius:50%; margin-right:6px; vertical-align:-2px; background:var(--bad); }
+  .dot.ok { background:var(--ok); }
+  .actions { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
+  .actions button { font-size:26px; padding:20px 6px; border-width:3px; line-height:1.15; }
+  .actions button small { display:block; font-size:15px; font-weight:600; opacity:.85; margin-top:4px; }
+  .actions button.sel { outline:5px solid var(--accent); }
+  .a-think { background:#1d4ed8; border-color:#3b82f6; }
+  .a-check { background:#15803d; border-color:#22c55e; }
+  .a-call  { background:#0e7490; border-color:#06b6d4; }
+  .a-raise { background:#b91c1c; border-color:#ff3300; }
+  .a-allin { background:#b45309; border-color:#f59e0b; }
+  .a-fold  { background:#334155; border-color:#64748b; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; }
+  .chips button { font-size:16px; padding:8px 12px; background:#243244; }
+  textarea { width:100%; min-height:84px; font:inherit; font-size:22px; padding:10px; border-radius:10px; border:3px solid #3a4a60; background:#0b0f14; color:#fff; resize:vertical; }
+  #send { width:100%; font-size:28px; padding:18px; background:#ffd400; color:#111; border-color:#fff3a0; }
+  #send:disabled { opacity:.5; }
+  .hist { max-height:220px; overflow:auto; font-size:15px; }
+  .hist div { padding:5px 0; border-bottom:1px solid #263244; }
+  .hist .tag { display:inline-block; min-width:64px; font-weight:800; color:var(--accent); }
+  .hint { color:var(--muted); font-size:14px; }
+  #toast { position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:#111; border:2px solid var(--accent); padding:10px 18px; border-radius:10px; font-size:18px; display:none; }
+  .label { font-size:15px; color:var(--muted); font-weight:700; margin-bottom:6px; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="row" style="justify-content:space-between">
+      <h1>🃏 Stack-chan Bridge 控制台</h1>
+      <span class="hint" id="videoUrl"></span>
+    </div>
+    <div class="video-wrap">
+      <iframe id="video" allow="autoplay; fullscreen" src="/live/table/?muted=false&autoplay=true&controls=false"></iframe>
+    </div>
+    <div class="row toolbar panel">
+      <button id="refreshVideo">🔄 刷新视频</button>
+      <button id="muteBtn">🔇 手动静音</button>
+      <button id="autoMuteBtn" class="on">🛡️ 发声时自动防回声静音：开</button>
+      <span class="hint" id="muteState"></span>
+    </div>
+  </div>
+
+  <div class="right">
+    <div class="panel">
+      <div class="status">
+        <b>Stack-chan</b><span id="scState"><span class="dot"></span>离线</span>
+        <b>豆包语音 Key</b><span id="ttsState">检查中…</span>
+        <b>本机试听</b><span><button id="previewBtn" class="on">🔊 网页试听：开</button> <span class="hint" id="previewHint"></span></span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="label">动作（先选动作，再发送；不填台词则只做动作）</div>
+      <div class="actions" id="actions">
+        <button class="a-think" data-action="think">思考<small>think</small></button>
+        <button class="a-check" data-action="check">过牌<small>check</small></button>
+        <button class="a-call"  data-action="call">跟注<small>call</small></button>
+        <button class="a-raise" data-action="raise">加注<small>raise</small></button>
+        <button class="a-allin" data-action="allin">全下<small>allin</small></button>
+        <button class="a-fold"  data-action="fold">弃牌<small>fold</small></button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="label">常用台词（点一下填入输入框）</div>
+      <div class="chips" id="chips"></div>
+    </div>
+
+    <div class="panel">
+      <div class="label">台词（当前动作：<span id="curAction" style="color:var(--accent)">思考 think</span>）　回车发送，Shift+回车换行</div>
+      <textarea id="text" placeholder="输入要让 Stack-chan 说的话…"></textarea>
+      <div style="height:10px"></div>
+      <button id="send">📣 发送语音与动作</button>
+    </div>
+
+    <div class="panel">
+      <div class="label">最近发送记录</div>
+      <div class="hist" id="hist"><div class="hint">暂无</div></div>
+    </div>
+  </div>
+  <div id="toast"></div>
+  <audio id="player" preload="auto"></audio>
+
+<script>
+const ACTIONS = {
+  think: {label:"思考", expression:"thinking", led:"#3b82f6"},
+  check: {label:"过牌", expression:"neutral", led:"#22c55e"},
+  call:  {label:"跟注", expression:"happy", led:"#06b6d4"},
+  raise: {label:"加注", expression:"confident", led:"#ff3300"},
+  allin: {label:"全下", expression:"excited", led:"#f59e0b"},
+  fold:  {label:"弃牌", expression:"sad", led:"#64748b"},
+};
+const CHIPS = {
+  think: ["嗯…让我想想。", "这手牌有点意思。"],
+  check: ["过牌。", "我先看看。"],
+  call:  ["跟注。", "好啊，我跟。"],
+  raise: ["加注！", "我加两百。", "你确定要跟吗？"],
+  allin: ["全下！", "All in！梭哈！"],
+  fold:  ["弃牌。", "这把我不要了。"],
+};
+const $ = (id) => document.getElementById(id);
+let curAction = "think";
+let stackchanCount = 0;
+let preview = localStorage.getItem("preview"); // null = 自动（Stack-chan 离线时开）
+let manualMute = false;
+let autoMute = localStorage.getItem("autoMute") !== "0";
+let echoMuted = false;
+let echoTimer = null;
+let currentSpeakId = null;
+const history = [];
+
+function toast(msg, ms=2500) { const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", ms); }
+
+// ---------- 视频与静音 ----------
+function videoEl() { try { return $("video").contentDocument.getElementById("video"); } catch(e) { return null; } }
+function applyMute() {
+  const v = videoEl();
+  const want = manualMute || (autoMute && echoMuted);
+  if (v) v.muted = want;
+  $("muteBtn").textContent = manualMute ? "🔊 取消静音" : "🔇 手动静音";
+  $("muteBtn").classList.toggle("on", manualMute);
+  $("autoMuteBtn").textContent = "🛡️ 发声时自动防回声静音：" + (autoMute ? "开" : "关");
+  $("autoMuteBtn").classList.toggle("on", autoMute);
+  $("muteState").textContent = want ? "当前：视频已静音" : "当前：视频有声";
+}
+$("video").addEventListener("load", () => { setTimeout(applyMute, 300); });
+$("refreshVideo").onclick = () => { $("video").src = "/live/table/?muted=false&autoplay=true&controls=false&t=" + Date.now(); };
+$("muteBtn").onclick = () => { manualMute = !manualMute; applyMute(); };
+$("autoMuteBtn").onclick = () => { autoMute = !autoMute; localStorage.setItem("autoMute", autoMute ? "1" : "0"); if (!autoMute) echoMuted = false; applyMute(); };
+
+function startEchoMute(id, hasAudio) {
+  if (!autoMute || !hasAudio) return;
+  currentSpeakId = id;
+  echoMuted = true; applyMute();
+  clearTimeout(echoTimer);
+  echoTimer = setTimeout(() => endEchoMute(null), 30000); // 兜底：30 秒后恢复
+}
+function endEchoMute(id) {
+  if (id && currentSpeakId && id !== currentSpeakId) return;
+  clearTimeout(echoTimer);
+  echoMuted = false; currentSpeakId = null; applyMute();
+}
+
+// ---------- 状态 ----------
+function previewOn() { return preview === null ? stackchanCount === 0 : preview === "1"; }
+function renderPreview() {
+  const on = previewOn();
+  $("previewBtn").textContent = "🔊 网页试听：" + (on ? "开" : "关");
+  $("previewBtn").classList.toggle("on", on);
+  $("previewHint").textContent = preview === null ? (stackchanCount ? "（自动：Stack-chan 在线，网页不播）" : "（自动：Stack-chan 离线，网页直接播）") : "（手动设置）";
+}
+$("previewBtn").onclick = () => { preview = previewOn() ? "0" : "1"; localStorage.setItem("preview", preview); renderPreview(); };
+
+function renderStatus(s) {
+  stackchanCount = s.stackchan_count || 0;
+  const ips = (s.stackchan_clients || []).map(c => c.ip).join(", ");
+  $("scState").innerHTML = stackchanCount ? '<span class="dot ok"></span>在线 ×' + stackchanCount + '（' + ips + '）' : '<span class="dot"></span>离线';
+  $("ttsState").innerHTML = s.has_tts_key ? '<span class="dot ok"></span>已配置' : '<span class="dot"></span>未配置（无法合成语音）';
+  $("videoUrl").textContent = "推流地址 " + s.dji_rtmp_url;
+  renderPreview();
+}
+async function fetchStatus() { try { renderStatus(await (await fetch("/api/status")).json()); } catch(e) {} }
+
+// ---------- 动作与台词 ----------
+function selectAction(a) {
+  curAction = a;
+  document.querySelectorAll("#actions button").forEach(b => b.classList.toggle("sel", b.dataset.action === a));
+  $("curAction").textContent = ACTIONS[a].label + " " + a;
+}
+document.querySelectorAll("#actions button").forEach(b => b.onclick = () => { selectAction(b.dataset.action); $("text").focus(); });
+const chips = $("chips");
+Object.entries(CHIPS).forEach(([a, list]) => list.forEach(t => {
+  const b = document.createElement("button"); b.textContent = t; b.dataset.action = a;
+  b.onclick = () => { selectAction(a); $("text").value = t; $("text").focus(); };
+  chips.appendChild(b);
+}));
+selectAction("think");
+
+let sending = false;
+async function send() {
+  if (sending) return;
+  const text = $("text").value.trim();
+  const a = ACTIONS[curAction];
+  sending = true; $("send").disabled = true; $("send").textContent = text ? "⏳ 正在合成语音…" : "⏳ 发送中…";
+  try {
+    const r = await fetch("/api/speak", { method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({ action: curAction, text, expression: a.expression, led: a.led }) });
+    const j = await r.json();
+    if (!j.ok) { toast("❌ 失败：" + (j.message || j.detail || j.error || r.status), 5000); }
+    else { $("text").value = ""; if (j.audio_url && previewOn()) playLocal(j.id); }
+  } catch(e) { toast("❌ 请求失败：" + e, 5000); }
+  sending = false; $("send").disabled = false; $("send").textContent = "📣 发送语音与动作";
+}
+$("send").onclick = send;
+$("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } });
+
+// ---------- 记录 ----------
+function renderHistory() {
+  const h = $("hist");
+  if (!history.length) { h.innerHTML = '<div class="hint">暂无</div>'; return; }
+  h.innerHTML = history.slice(0, 20).map(x => {
+    const t = new Date((x.ts || 0) * 1000).toLocaleTimeString("zh-CN", {hour12:false});
+    const a = ACTIONS[x.action] ? ACTIONS[x.action].label : x.action;
+    return '<div><span class="tag">' + a + '</span> ' + (x.text ? escapeHtml(x.text) : '<span class="hint">（仅动作）</span>') + ' <span class="hint">' + t + '</span></div>';
+  }).join("");
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function addHistory(x) { if (!history.find(h => h.id === x.id)) history.unshift(x); renderHistory(); }
+
+// ---------- 本机试听 ----------
+const player = $("player");
+let lastPlayedId = null;
+function playLocal(id) {
+  if (!id || lastPlayedId === id) return;
+  lastPlayedId = id;
+  player.src = "/audio/" + id + ".mp3";
+  player.play().catch(() => toast("⚠️ 浏览器阻止了自动播放，请先点一下页面或再点发送", 4000));
+}
+player.addEventListener("ended", () => { if (stackchanCount === 0) endEchoMute(null); });
+player.addEventListener("error", () => { if (stackchanCount === 0) endEchoMute(null); });
+
+// ---------- WebSocket ----------
+function connectWS() {
+  const ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws/ui");
+  ws.onmessage = (ev) => {
+    let m; try { m = JSON.parse(ev.data); } catch(e) { return; }
+    if (m.event === "status") renderStatus(m);
+    else if (m.event === "history") { history.length = 0; (m.history || []).forEach(x => history.push(x)); renderHistory(); }
+    else if (m.event === "stackchan") { fetchStatus(); }
+    else if (m.event === "speak") {
+      addHistory(m);
+      const hasAudio = !!m.audio_url;
+      startEchoMute(m.id, hasAudio);
+      if (hasAudio && previewOn()) {
+        playLocal(m.id);
+      } else if (!hasAudio) {
+        setTimeout(() => endEchoMute(m.id), 1500);
+      }
+    }
+    else if (m.event === "done") endEchoMute(m.id);
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+connectWS();
+fetchStatus();
+setInterval(fetchStatus, 5000);
+renderPreview();
+</script>
+</body>
+</html>
