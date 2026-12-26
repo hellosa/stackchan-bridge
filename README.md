@@ -177,3 +177,4 @@ Stack-chan 回传：
   - **硬件回声消除（AEC）**：音频收发收回 Stack-chan 本体（CoreS3 内置 ES7210 双麦 + AW88298 功放，运行 ESP-AFE 回声消除），解决异机收放音无法实时打断的声学瓶颈
   - **全双工实时音频流**：接入实时语音大模型（如豆包实时语音大模型 / OpenAI Realtime API），WebSocket/WebRTC 双向流式传输，支持自然插嘴打断
   - **视听解耦**：外置高清摄像头（DJI / Tapo 等）专注持续向多模态模型提供清晰画面帧，Stack-chan 专注实时全双工语音与拟人动作表达
+  - **参考实现**：[`openai/openai-live-esp32`](https://github.com/openai/openai-live-esp32)（内置 [`examples/stackchan`](https://github.com/openai/openai-live-esp32/tree/main/examples/stackchan)，已跑通 ESP32-S3 + `libpeer` WebRTC/Opus 双向流及 StackChan 底座舵机/RGB 驱动，可直接复用其传输与硬件控制思路，同时注意补齐 ESP-AFE 回声消除并保留出厂 NVS 舵机零点校准）
