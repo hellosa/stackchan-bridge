@@ -164,14 +164,11 @@ Stack-chan 回传：
 - 右侧：Stack-chan 在线状态、豆包 Key 状态、当前预设、本机试听开关（Stack-chan 离线时默认由网页播放语音）、当前预设的动作按钮和常用台词、台词输入框（回车发送）、最近发送记录。
 ## Roadmap
 
-- [x] **Phase 1：半双工通用桥接（当前版本）**
+- [x] **Phase 1：通用桥接原型（当前版本）**
   - 外置摄像头 RTMP/RTSP → MediaMTX → 局域网 WebRTC 预览页（支持喂给 Skydive 等多模态 AI）
   - Doubao Seed-TTS 3.0 整句合成 + WAV 转换 + Stack-chan WebSocket 播报与防回声自动静音
   - 场景预设化（`presets/*.json`），支持动态切换
-- [ ] **Phase 2：Stack-chan 极简接收端固件 + 手动打断**
-  - CoreS3 极简 WebSocket 客户端（拉取 WAV 播放、舵机动作、表情与 LED、回报 `done`）
-  - 支持 `stop` 控制指令，按键或网页一键掐断当前播报
-- [ ] **Phase 3：真正全双工实时语音对话（随时打断）**
+- [ ] **Phase 2：真正全双工实时语音对话（随时打断）**
   - **硬件回声消除（AEC）**：音频收发收回 Stack-chan 本体（CoreS3 内置 ES7210 双麦 + AW88298 功放，运行 ESP-AFE 回声消除），解决异机收放音无法实时打断的声学瓶颈
   - **全双工实时音频流**：接入实时语音大模型（如豆包实时语音大模型 / OpenAI Realtime API），WebSocket/WebRTC 双向流式传输，支持自然插嘴打断
   - **视听解耦**：外置高清摄像头（DJI / Tapo 等）专注持续向多模态模型提供清晰画面帧，Stack-chan 专注实时全双工语音与拟人动作表达
