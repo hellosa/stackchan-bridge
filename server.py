@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Stack-chan 德州牌局 - Mac 端本地桥接与 Skydive 控制台服务。
+"""Stack-chan Bridge - 通用音视频 + TTS + 动作桥接服务。
 
 - 监听 0.0.0.0:8080
-- 控制台网页 /，状态 /api/status，发声 /api/speak，音频 /audio/<file>
+- 控制台网页 /，状态 /api/status，预设 /api/presets，发声 /api/speak，音频 /audio/<file>
 - WebSocket: /ws/stackchan（Stack-chan 主动连入）, /ws/ui（控制台）
 - /live/* 反向代理到本机 MediaMTX :8889，让视频 iframe 与控制台同源，便于静音/防回声
+- 场景预设从 presets/*.json 动态加载（每次请求重新读取，新增/修改无需重启）
 
 豆包 API Key 只从环境变量 VOLCENGINE_DOUBAO_TTS_API_KEY 或项目内 .env 读取，绝不打印或写日志。
 """
@@ -28,21 +29,26 @@ from aiohttp import web, WSMsgType
 BASE = Path(__file__).resolve().parent
 AUDIO_DIR = BASE / "audio_cache"
 STATIC_DIR = BASE / "static"
-PORT = int(os.environ.get("STACKCHAN_PORT", "8080"))
+PRESETS_DIR = BASE / "presets"
 MEDIAMTX_HTTP = os.environ.get("MEDIAMTX_HTTP", "http://127.0.0.1:8889")
-DEFAULT_VOICE = "multi_female_xiaohe_taiwan_v3_uranus_bigtts"
+BUILTIN_VOICE = "multi_female_xiaohe_taiwan_v3_uranus_bigtts"
 TTS_URL = "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming"
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_\-]+\.(wav|mp3)$")
 SAFE_VOICE = re.compile(r"^[A-Za-z0-9_\-]+$")
+SAFE_STREAM = re.compile(r"^[A-Za-z0-9_\-]+$")
+SAFE_PRESET = re.compile(r"^[A-Za-z0-9_\-]+$")
+SAFE_LED = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
-ACTIONS = {
-    "think": {"expression": "thinking", "led": "#3b82f6"},
-    "check": {"expression": "neutral", "led": "#22c55e"},
-    "call": {"expression": "happy", "led": "#06b6d4"},
-    "raise": {"expression": "confident", "led": "#ff3300"},
-    "allin": {"expression": "excited", "led": "#f59e0b"},
-    "fold": {"expression": "sad", "led": "#64748b"},
-    "idle": {"expression": "neutral", "led": "#ffffff"},
+# 通用核心表情/状态：任何 AI 或脚本都可以直接用这些名字作为 action
+CORE_ACTIONS = {
+    "idle":      {"label": "待机", "expression": "neutral",   "led": "#ffffff"},
+    "neutral":   {"label": "平静", "expression": "neutral",   "led": "#ffffff"},
+    "thinking":  {"label": "思考", "expression": "thinking",  "led": "#3b82f6"},
+    "happy":     {"label": "开心", "expression": "happy",     "led": "#22c55e"},
+    "confident": {"label": "自信", "expression": "confident", "led": "#ff3300"},
+    "excited":   {"label": "兴奋", "expression": "excited",   "led": "#f59e0b"},
+    "sad":       {"label": "难过", "expression": "sad",       "led": "#64748b"},
+    "surprised": {"label": "惊讶", "expression": "surprised", "led": "#a855f7"},
 }
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -63,10 +69,104 @@ def load_dotenv():
             os.environ[k] = v
 
 
+load_dotenv()
+PORT = int(os.environ.get("STACKCHAN_PORT", "8080"))
+
+
+def stream_path() -> str:
+    p = os.environ.get("STREAM_PATH", "cam").strip().strip("/")
+    return p if SAFE_STREAM.match(p) else "cam"
+
+
+def default_preset_name() -> str:
+    p = os.environ.get("PRESET", "default").strip()
+    return p if SAFE_PRESET.match(p) else "default"
+
+
+def default_voice() -> str:
+    v = os.environ.get("VOICE_ID", "").strip()
+    return v if v and SAFE_VOICE.match(v) else BUILTIN_VOICE
+
+
 def tts_key() -> str:
     return os.environ.get("VOLCENGINE_DOUBAO_TTS_API_KEY", "").strip()
 
 
+# ---------------- 预设 ----------------
+def _normalize_preset(pid: str, raw: dict) -> dict:
+    actions = {}
+    for name, a in (raw.get("actions") or {}).items():
+        if not isinstance(a, dict):
+            continue
+        key = str(name).strip().lower()
+        core = CORE_ACTIONS.get(str(a.get("expression") or "").lower(), {})
+        actions[key] = {
+            "label": str(a.get("label") or name),
+            "expression": str(a.get("expression") or core.get("expression") or "neutral"),
+            "led": str(a.get("led") or core.get("led") or "#ffffff"),
+        }
+    phrases = []
+    for q in raw.get("quick_phrases") or []:
+        if isinstance(q, str):
+            phrases.append({"text": q, "action": None})
+        elif isinstance(q, dict) and q.get("text"):
+            act = q.get("action")
+            phrases.append({"text": str(q["text"]), "action": str(act).strip().lower() if act else None})
+    return {
+        "id": pid,
+        "name": str(raw.get("name") or pid),
+        "description": str(raw.get("description") or ""),
+        "actions": actions,
+        "quick_phrases": phrases,
+    }
+
+
+def load_presets() -> dict:
+    """读取 presets/*.json，default 排第一，其余按文件名排序。文件损坏时跳过并记日志。"""
+    found = {}
+    if PRESETS_DIR.is_dir():
+        for p in PRESETS_DIR.glob("*.json"):
+            pid = p.stem
+            if not SAFE_PRESET.match(pid):
+                continue
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict):
+                    raise ValueError("preset must be a JSON object")
+                found[pid] = _normalize_preset(pid, raw)
+            except Exception as e:
+                log.warning("skip invalid preset %s: %s", p.name, e)
+    order = sorted(found, key=lambda k: (k != "default", k))
+    return {k: found[k] for k in order}
+
+
+def presets_summary(presets: dict):
+    return [{"id": p["id"], "name": p["name"], "description": p["description"],
+             "actions": list(p["actions"].keys())} for p in presets.values()]
+
+
+def resolve_action(action: str, preset: str | None, presets: dict):
+    """按 指定预设 -> 默认预设 -> 其他预设 -> 核心动作 的顺序解析 action。
+    返回 (定义 dict 或 None, 来源)。"""
+    order = []
+    if preset and preset in presets:
+        order.append(preset)
+    dp = default_preset_name()
+    if dp in presets and dp not in order:
+        order.append(dp)
+    for pid in presets:
+        if pid not in order:
+            order.append(pid)
+    for pid in order:
+        a = presets[pid]["actions"].get(action)
+        if a:
+            return a, pid
+    if action in CORE_ACTIONS:
+        return CORE_ACTIONS[action], "core"
+    return None, None
+
+
+# ---------------- 局域网 IP ----------------
 def _iface_ip(iface: str):
     try:
         out = subprocess.run(["ipconfig", "getifaddr", iface], capture_output=True, text=True, timeout=3)
@@ -139,21 +239,28 @@ hub = Hub()
 
 def status_payload(h: Hub):
     ip, ips = detect_lan_ips()
+    sp = stream_path()
+    presets = load_presets()
     return {
         "ok": True,
         "service": "stackchan-bridge",
         "lan_ip": ip,
         "lan_ips": ips,
         "console_url": f"http://{ip}:{PORT}/",
-        "dji_rtmp_url": f"rtmp://{ip}:1935/table",
-        "webrtc_url": f"http://{ip}:8889/table/",
+        "stream_path": sp,
+        "rtmp_url": f"rtmp://{ip}:1935/{sp}",
+        "rtsp_url": f"rtsp://{ip}:8554/{sp}",
+        "webrtc_url": f"http://{ip}:8889/{sp}/",
+        "live_url": f"/live/{sp}/?muted=false&autoplay=true&controls=false",
         "stackchan_ws_url": f"ws://{ip}:{PORT}/ws/stackchan",
         "stackchan_count": len(h.stackchan),
         "stackchan_clients": h.stackchan_list(),
         "ui_clients": len(h.ui),
         "has_tts_key": bool(tts_key()),
-        "default_voice_id": DEFAULT_VOICE,
-        "actions": ACTIONS,
+        "default_voice_id": default_voice(),
+        "core_actions": CORE_ACTIONS,
+        "default_preset": default_preset_name(),
+        "presets": presets_summary(presets),
     }
 
 
@@ -163,6 +270,16 @@ async def index(request):
 
 async def api_status(request):
     return web.json_response(status_payload(hub))
+
+
+async def api_presets(request):
+    presets = load_presets()
+    return web.json_response({
+        "ok": True,
+        "default_preset": default_preset_name(),
+        "core_actions": CORE_ACTIONS,
+        "presets": list(presets.values()),
+    })
 
 
 async def api_history(request):
@@ -249,12 +366,22 @@ async def api_speak(request):
         data = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
+    if not isinstance(data, dict):
+        return web.json_response({"ok": False, "error": "invalid_json"}, status=400)
     action = str(data.get("action") or "idle").strip().lower()
     text = str(data.get("text") or "").strip()
-    preset = ACTIONS.get(action, {})
-    expression = str(data.get("expression") or preset.get("expression") or "neutral")
-    led = str(data.get("led") or preset.get("led") or "#ffffff")
-    voice_id = str(data.get("voice_id") or DEFAULT_VOICE).strip()
+    preset_req = str(data.get("preset") or "").strip() or None
+    presets = load_presets()
+    if preset_req and preset_req not in presets:
+        return web.json_response({"ok": False, "error": "unknown_preset", "preset": preset_req,
+                                  "presets": list(presets.keys())}, status=400)
+    resolved, source = resolve_action(action, preset_req, presets)
+    resolved = resolved or {}
+    expression = str(data.get("expression") or resolved.get("expression") or "neutral").strip().lower()
+    led = str(data.get("led") or resolved.get("led") or "#ffffff").strip()
+    if not SAFE_LED.match(led):
+        return web.json_response({"ok": False, "error": "invalid_led", "message": "led 需为 #RRGGBB"}, status=400)
+    voice_id = str(data.get("voice_id") or default_voice()).strip()
     if not SAFE_VOICE.match(voice_id):
         return web.json_response({"ok": False, "error": "invalid_voice_id"}, status=400)
     if len(text) > 500:
@@ -290,8 +417,10 @@ async def api_speak(request):
     hub.history.appendleft(cmd)
     await hub.to_stackchan(cmd)
     await hub.to_ui(cmd)
-    log.info("speak id=%s action=%s text_len=%d stackchan=%d", clip_id, action, len(text), len(hub.stackchan))
-    return web.json_response({"ok": True, **cmd, "converter": converter})
+    log.info("speak id=%s action=%s source=%s text_len=%d stackchan=%d", clip_id, action, source, len(text),
+             len(hub.stackchan))
+    return web.json_response({"ok": True, **cmd, "converter": converter, "action_source": source,
+                              "preset": preset_req})
 
 
 async def audio(request):
@@ -317,7 +446,9 @@ async def ws_stackchan(request):
     ip = _peer_ip(request)
     hub.stackchan[ws] = {"ip": ip, "since": time.time()}
     log.info("stackchan connected from %s (total %d)", ip, len(hub.stackchan))
-    await ws.send_str(json.dumps({"event": "hello", "role": "stackchan", "actions": ACTIONS}, ensure_ascii=False))
+    await ws.send_str(json.dumps({"event": "hello", "role": "stackchan", "core_actions": CORE_ACTIONS,
+                                  "default_preset": default_preset_name(),
+                                  "presets": load_presets()}, ensure_ascii=False))
     await hub.to_ui({"event": "stackchan", "state": "connected", "ip": ip, "stackchan_count": len(hub.stackchan),
                      "stackchan_clients": hub.stackchan_list()})
     try:
@@ -402,7 +533,7 @@ async def mediamtx_proxy(request):
 
 
 async def live_redirect(request):
-    raise web.HTTPFound("/live/table/?muted=false&autoplay=true&controls=false")
+    raise web.HTTPFound(f"/live/{stream_path()}/?muted=false&autoplay=true&controls=false")
 
 
 async def on_startup(app):
@@ -423,6 +554,7 @@ def make_app():
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)
     app.router.add_get("/api/status", api_status)
+    app.router.add_get("/api/presets", api_presets)
     app.router.add_get("/api/history", api_history)
     app.router.add_post("/api/speak", api_speak)
     app.router.add_get("/audio/{filename}", audio)
@@ -436,6 +568,7 @@ def make_app():
 
 if __name__ == "__main__":
     ip, ips = detect_lan_ips()
-    log.info("console: http://%s:%d/  (lan ips: %s)  tts_key=%s", ip, PORT,
+    log.info("console: http://%s:%d/  stream: rtmp://%s:1935/%s  preset=%s  (lan ips: %s)  tts_key=%s",
+             ip, PORT, ip, stream_path(), default_preset_name(),
              ",".join(x["ip"] for x in ips), "set" if tts_key() else "unset")
     web.run_app(make_app(), host="0.0.0.0", port=PORT, print=None)

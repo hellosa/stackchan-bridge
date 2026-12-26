@@ -19,21 +19,16 @@
   button { font:inherit; cursor:pointer; border-radius:10px; border:2px solid #3a4a60; background:#1e2937; color:var(--fg); padding:8px 12px; font-weight:700; }
   button:hover { filter:brightness(1.2); }
   button.on { background:var(--accent); color:#111; border-color:var(--accent); }
+  select { font:inherit; font-size:16px; font-weight:700; border-radius:10px; border:2px solid #3a4a60; background:#1e2937; color:var(--fg); padding:7px 10px; }
   .toolbar button { font-size:16px; }
   .status { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:16px; }
   .status b { color:var(--muted); font-weight:600; }
   .dot { display:inline-block; width:14px; height:14px; border-radius:50%; margin-right:6px; vertical-align:-2px; background:var(--bad); }
   .dot.ok { background:var(--ok); }
   .actions { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; }
-  .actions button { font-size:26px; padding:20px 6px; border-width:3px; line-height:1.15; }
+  .actions button { font-size:26px; padding:20px 6px; border-width:3px; line-height:1.15; color:#fff; }
   .actions button small { display:block; font-size:15px; font-weight:600; opacity:.85; margin-top:4px; }
   .actions button.sel { outline:5px solid var(--accent); }
-  .a-think { background:#1d4ed8; border-color:#3b82f6; }
-  .a-check { background:#15803d; border-color:#22c55e; }
-  .a-call  { background:#0e7490; border-color:#06b6d4; }
-  .a-raise { background:#b91c1c; border-color:#ff3300; }
-  .a-allin { background:#b45309; border-color:#f59e0b; }
-  .a-fold  { background:#334155; border-color:#64748b; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; }
   .chips button { font-size:16px; padding:8px 12px; background:#243244; }
   textarea { width:100%; min-height:84px; font:inherit; font-size:22px; padding:10px; border-radius:10px; border:3px solid #3a4a60; background:#0b0f14; color:#fff; resize:vertical; }
@@ -50,11 +45,16 @@
 <body>
   <div class="left">
     <div class="row" style="justify-content:space-between">
-      <h1>🃏 Stack-chan Bridge 控制台</h1>
+      <h1>🤖 Stack-chan Bridge 控制台</h1>
+      <div class="row">
+        <label class="hint" for="presetSel">场景预设</label>
+        <select id="presetSel" title="切换场景预设（presets/*.json）"></select>
+        <button id="reloadPresets" title="重新读取 presets/ 目录">↻</button>
+      </div>
       <span class="hint" id="videoUrl"></span>
     </div>
     <div class="video-wrap">
-      <iframe id="video" allow="autoplay; fullscreen" src="/live/table/?muted=false&autoplay=true&controls=false"></iframe>
+      <iframe id="video" allow="autoplay; fullscreen" src="about:blank"></iframe>
     </div>
     <div class="row toolbar panel">
       <button id="refreshVideo">🔄 刷新视频</button>
@@ -69,20 +69,14 @@
       <div class="status">
         <b>Stack-chan</b><span id="scState"><span class="dot"></span>离线</span>
         <b>豆包语音 Key</b><span id="ttsState">检查中…</span>
+        <b>场景预设</b><span id="presetState" class="hint">加载中…</span>
         <b>本机试听</b><span><button id="previewBtn" class="on">🔊 网页试听：开</button> <span class="hint" id="previewHint"></span></span>
       </div>
     </div>
 
     <div class="panel">
       <div class="label">动作（先选动作，再发送；不填台词则只做动作）</div>
-      <div class="actions" id="actions">
-        <button class="a-think" data-action="think">思考<small>think</small></button>
-        <button class="a-check" data-action="check">过牌<small>check</small></button>
-        <button class="a-call"  data-action="call">跟注<small>call</small></button>
-        <button class="a-raise" data-action="raise">加注<small>raise</small></button>
-        <button class="a-allin" data-action="allin">全下<small>allin</small></button>
-        <button class="a-fold"  data-action="fold">弃牌<small>fold</small></button>
-      </div>
+      <div class="actions" id="actions"></div>
     </div>
 
     <div class="panel">
@@ -91,7 +85,7 @@
     </div>
 
     <div class="panel">
-      <div class="label">台词（当前动作：<span id="curAction" style="color:var(--accent)">思考 think</span>）　回车发送，Shift+回车换行</div>
+      <div class="label">台词（当前动作：<span id="curAction" style="color:var(--accent)">—</span>）　回车发送，Shift+回车换行</div>
       <textarea id="text" placeholder="输入要让 Stack-chan 说的话…"></textarea>
       <div style="height:10px"></div>
       <button id="send">📣 发送语音与动作</button>
@@ -106,24 +100,12 @@
   <audio id="player" preload="auto"></audio>
 
 <script>
-const ACTIONS = {
-  think: {label:"思考", expression:"thinking", led:"#3b82f6"},
-  check: {label:"过牌", expression:"neutral", led:"#22c55e"},
-  call:  {label:"跟注", expression:"happy", led:"#06b6d4"},
-  raise: {label:"加注", expression:"confident", led:"#ff3300"},
-  allin: {label:"全下", expression:"excited", led:"#f59e0b"},
-  fold:  {label:"弃牌", expression:"sad", led:"#64748b"},
-};
-const CHIPS = {
-  think: ["嗯…让我想想。", "这手牌有点意思。"],
-  check: ["过牌。", "我先看看。"],
-  call:  ["跟注。", "好啊，我跟。"],
-  raise: ["加注！", "我加两百。", "你确定要跟吗？"],
-  allin: ["全下！", "All in！梭哈！"],
-  fold:  ["弃牌。", "这把我不要了。"],
-};
 const $ = (id) => document.getElementById(id);
-let curAction = "think";
+let presets = {};          // id -> preset（含 actions、quick_phrases）
+let coreActions = {};
+let serverDefaultPreset = "default";
+let curPreset = null;
+let curAction = null;
 let stackchanCount = 0;
 let preview = localStorage.getItem("preview"); // null = 自动（Stack-chan 离线时开）
 let manualMute = false;
@@ -131,6 +113,7 @@ let autoMute = localStorage.getItem("autoMute") !== "0";
 let echoMuted = false;
 let echoTimer = null;
 let currentSpeakId = null;
+let livePath = null;       // 当前 iframe 指向的 /live/<stream_path>/...
 const history = [];
 
 function toast(msg, ms=2500) { const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", ms); }
@@ -147,8 +130,18 @@ function applyMute() {
   $("autoMuteBtn").classList.toggle("on", autoMute);
   $("muteState").textContent = want ? "当前：视频已静音" : "当前：视频有声";
 }
+function liveUrl(s) {
+  const sp = (s && s.stream_path) || "cam";
+  return (s && s.live_url) || ("/live/" + encodeURIComponent(sp) + "/?muted=false&autoplay=true&controls=false");
+}
+function setLive(s, force) {
+  const url = liveUrl(s);
+  if (!force && livePath === url) return;
+  livePath = url;
+  $("video").src = url + (force ? "&t=" + Date.now() : "");
+}
 $("video").addEventListener("load", () => { setTimeout(applyMute, 300); });
-$("refreshVideo").onclick = () => { $("video").src = "/live/table/?muted=false&autoplay=true&controls=false&t=" + Date.now(); };
+$("refreshVideo").onclick = () => { if (livePath) $("video").src = livePath + "&t=" + Date.now(); };
 $("muteBtn").onclick = () => { manualMute = !manualMute; applyMute(); };
 $("autoMuteBtn").onclick = () => { autoMute = !autoMute; localStorage.setItem("autoMute", autoMute ? "1" : "0"); if (!autoMute) echoMuted = false; applyMute(); };
 
@@ -178,37 +171,124 @@ $("previewBtn").onclick = () => { preview = previewOn() ? "0" : "1"; localStorag
 function renderStatus(s) {
   stackchanCount = s.stackchan_count || 0;
   const ips = (s.stackchan_clients || []).map(c => c.ip).join(", ");
-  $("scState").innerHTML = stackchanCount ? '<span class="dot ok"></span>在线 ×' + stackchanCount + '（' + ips + '）' : '<span class="dot"></span>离线';
+  $("scState").innerHTML = stackchanCount ? '<span class="dot ok"></span>在线 ×' + stackchanCount + '（' + escapeHtml(ips) + '）' : '<span class="dot"></span>离线';
   $("ttsState").innerHTML = s.has_tts_key ? '<span class="dot ok"></span>已配置' : '<span class="dot"></span>未配置（无法合成语音）';
-  $("videoUrl").textContent = "推流地址 " + s.dji_rtmp_url;
+  $("videoUrl").textContent = s.rtmp_url ? ("推流地址 " + s.rtmp_url) : "";
+  setLive(s, false);
   renderPreview();
 }
 async function fetchStatus() { try { renderStatus(await (await fetch("/api/status")).json()); } catch(e) {} }
 
-// ---------- 动作与台词 ----------
+// ---------- 预设、动作与台词 ----------
+function presetActions() { return (curPreset && presets[curPreset] && presets[curPreset].actions) || {}; }
+function actionDef(a) { return presetActions()[a] || coreActions[a] || null; }
+function actionLabel(a) {
+  const d = actionDef(a);
+  if (d) return d.label || a;
+  for (const p of Object.values(presets)) { if (p.actions && p.actions[a]) return p.actions[a].label || a; }
+  return a;
+}
+function textColorFor(hex) {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return "#fff";
+  const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 170 ? "#111" : "#fff";
+}
+function renderPresetSelect() {
+  const sel = $("presetSel");
+  sel.innerHTML = "";
+  Object.values(presets).forEach(p => {
+    const o = document.createElement("option");
+    o.value = p.id; o.textContent = p.name + "（" + p.id + "）";
+    sel.appendChild(o);
+  });
+  if (curPreset) sel.value = curPreset;
+}
+function renderActions() {
+  const box = $("actions");
+  box.innerHTML = "";
+  const acts = presetActions();
+  Object.entries(acts).forEach(([name, a]) => {
+    const b = document.createElement("button");
+    b.dataset.action = name;
+    b.style.background = a.led || "#1e2937";
+    b.style.borderColor = a.led || "#3a4a60";
+    b.style.color = textColorFor(a.led);
+    b.appendChild(document.createTextNode(a.label || name));
+    const sm = document.createElement("small"); sm.textContent = name;
+    b.appendChild(sm);
+    b.onclick = () => { selectAction(name); $("text").focus(); };
+    box.appendChild(b);
+  });
+  const names = Object.keys(acts);
+  if (!names.includes(curAction)) curAction = names[0] || "idle";
+  selectAction(curAction);
+}
+function renderChips() {
+  const chips = $("chips");
+  chips.innerHTML = "";
+  const list = (curPreset && presets[curPreset] && presets[curPreset].quick_phrases) || [];
+  if (!list.length) { chips.innerHTML = '<div class="hint">该预设没有常用台词</div>'; return; }
+  list.forEach(q => {
+    const b = document.createElement("button");
+    b.textContent = q.text;
+    b.onclick = () => { if (q.action && presetActions()[q.action]) selectAction(q.action); $("text").value = q.text; $("text").focus(); };
+    chips.appendChild(b);
+  });
+}
+function applyPreset(id, remember) {
+  if (!presets[id]) id = presets[serverDefaultPreset] ? serverDefaultPreset : Object.keys(presets)[0];
+  if (!id) { $("presetState").textContent = "没有可用预设"; return; }
+  const changed = id !== curPreset;
+  curPreset = id;
+  if (remember) localStorage.setItem("preset", id);
+  if (changed) curAction = null;
+  $("presetSel").value = id;
+  const p = presets[id];
+  $("presetState").textContent = p.name + "（" + id + "）" + (p.description ? " · " + p.description : "");
+  renderActions();
+  renderChips();
+  renderHistory();
+}
+async function loadPresets(initial) {
+  try {
+    const j = await (await fetch("/api/presets", { cache: "no-store" })).json();
+    serverDefaultPreset = j.default_preset || "default";
+    coreActions = j.core_actions || {};
+    const next = {};
+    (j.presets || []).forEach(p => { next[p.id] = p; });
+    const sig = JSON.stringify(next);
+    if (!initial && sig === JSON.stringify(presets)) return;
+    presets = next;
+    renderPresetSelect();
+    const saved = localStorage.getItem("preset");
+    const want = (curPreset && presets[curPreset]) ? curPreset : ((saved && presets[saved]) ? saved : serverDefaultPreset);
+    curPreset = null;
+    applyPreset(want, false);
+  } catch(e) { $("presetState").textContent = "预设加载失败"; }
+}
+$("presetSel").onchange = () => applyPreset($("presetSel").value, true);
+$("reloadPresets").onclick = () => { loadPresets(true); toast("已重新读取预设"); };
+
 function selectAction(a) {
   curAction = a;
   document.querySelectorAll("#actions button").forEach(b => b.classList.toggle("sel", b.dataset.action === a));
-  $("curAction").textContent = ACTIONS[a].label + " " + a;
+  const d = actionDef(a);
+  $("curAction").textContent = (d ? (d.label || a) + " " : "") + (a || "—");
 }
-document.querySelectorAll("#actions button").forEach(b => b.onclick = () => { selectAction(b.dataset.action); $("text").focus(); });
-const chips = $("chips");
-Object.entries(CHIPS).forEach(([a, list]) => list.forEach(t => {
-  const b = document.createElement("button"); b.textContent = t; b.dataset.action = a;
-  b.onclick = () => { selectAction(a); $("text").value = t; $("text").focus(); };
-  chips.appendChild(b);
-}));
-selectAction("think");
 
 let sending = false;
 async function send() {
   if (sending) return;
   const text = $("text").value.trim();
-  const a = ACTIONS[curAction];
+  const a = actionDef(curAction) || {};
+  const payload = { action: curAction || "idle", text, preset: curPreset || undefined };
+  if (a.expression) payload.expression = a.expression;
+  if (a.led) payload.led = a.led;
   sending = true; $("send").disabled = true; $("send").textContent = text ? "⏳ 正在合成语音…" : "⏳ 发送中…";
   try {
     const r = await fetch("/api/speak", { method:"POST", headers:{"Content-Type":"application/json"},
-      body: JSON.stringify({ action: curAction, text, expression: a.expression, led: a.led }) });
+      body: JSON.stringify(payload) });
     const j = await r.json();
     if (!j.ok) { toast("❌ 失败：" + (j.message || j.detail || j.error || r.status), 5000); }
     else { $("text").value = ""; if (j.audio_url && previewOn()) playLocal(j.id); }
@@ -224,11 +304,10 @@ function renderHistory() {
   if (!history.length) { h.innerHTML = '<div class="hint">暂无</div>'; return; }
   h.innerHTML = history.slice(0, 20).map(x => {
     const t = new Date((x.ts || 0) * 1000).toLocaleTimeString("zh-CN", {hour12:false});
-    const a = ACTIONS[x.action] ? ACTIONS[x.action].label : x.action;
-    return '<div><span class="tag">' + a + '</span> ' + (x.text ? escapeHtml(x.text) : '<span class="hint">（仅动作）</span>') + ' <span class="hint">' + t + '</span></div>';
+    return '<div><span class="tag">' + escapeHtml(String(actionLabel(x.action))) + '</span> ' + (x.text ? escapeHtml(x.text) : '<span class="hint">（仅动作）</span>') + ' <span class="hint">' + t + '</span></div>';
   }).join("");
 }
-function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function addHistory(x) { if (!history.find(h => h.id === x.id)) history.unshift(x); renderHistory(); }
 
 // ---------- 本机试听 ----------
@@ -266,8 +345,10 @@ function connectWS() {
   ws.onclose = () => setTimeout(connectWS, 2000);
 }
 connectWS();
+loadPresets(true);
 fetchStatus();
 setInterval(fetchStatus, 5000);
+setInterval(() => loadPresets(false), 10000); // 新放入 presets/ 的 JSON 会自动出现在下拉框
 renderPreview();
 </script>
 </body>

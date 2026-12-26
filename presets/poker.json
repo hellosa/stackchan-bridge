@@ -1,0 +1,96 @@
+{
+  "id": "poker",
+  "name": "德州扑克",
+  "description": "德州扑克牌局示例场景：思考、过牌、跟注、加注、全下、弃牌。",
+  "actions": {
+    "think": {
+      "label": "思考",
+      "expression": "thinking",
+      "led": "#3b82f6"
+    },
+    "check": {
+      "label": "过牌",
+      "expression": "neutral",
+      "led": "#22c55e"
+    },
+    "call": {
+      "label": "跟注",
+      "expression": "happy",
+      "led": "#06b6d4"
+    },
+    "raise": {
+      "label": "加注",
+      "expression": "confident",
+      "led": "#ff3300"
+    },
+    "allin": {
+      "label": "全下",
+      "expression": "excited",
+      "led": "#f59e0b"
+    },
+    "fold": {
+      "label": "弃牌",
+      "expression": "sad",
+      "led": "#64748b"
+    },
+    "idle": {
+      "label": "待机",
+      "expression": "neutral",
+      "led": "#ffffff"
+    }
+  },
+  "quick_phrases": [
+    {
+      "text": "嗯…让我想想。",
+      "action": "think"
+    },
+    {
+      "text": "这手牌有点意思。",
+      "action": "think"
+    },
+    {
+      "text": "过牌。",
+      "action": "check"
+    },
+    {
+      "text": "我先看看。",
+      "action": "check"
+    },
+    {
+      "text": "跟注。",
+      "action": "call"
+    },
+    {
+      "text": "好啊，我跟。",
+      "action": "call"
+    },
+    {
+      "text": "加注！",
+      "action": "raise"
+    },
+    {
+      "text": "我加两百。",
+      "action": "raise"
+    },
+    {
+      "text": "你确定要跟吗？",
+      "action": "raise"
+    },
+    {
+      "text": "全下！",
+      "action": "allin"
+    },
+    {
+      "text": "All in！梭哈！",
+      "action": "allin"
+    },
+    {
+      "text": "弃牌。",
+      "action": "fold"
+    },
+    {
+      "text": "这把我不要了。",
+      "action": "fold"
+    }
+  ]
+}

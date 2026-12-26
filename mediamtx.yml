@@ -1,6 +1,6 @@
-# Stack-chan 德州牌局 - MediaMTX 配置
-# DJI Action 推流: rtmp://<MacIP>:1935/table
-# 网页低延迟播放: http://<MacIP>:8889/table  (允许被 http://<MacIP>:8080 控制台 iframe 嵌入)
+# Stack-chan Bridge - MediaMTX 配置
+# 摄像头 / 手机推流: rtmp://<MacIP>:1935/cam  （路径可用 STREAM_PATH 自定义，默认 cam）
+# 网页低延迟播放: http://<MacIP>:8889/cam  (允许被 http://<MacIP>:8080 控制台 iframe 嵌入)
 ###############################################
 # Global settings
 

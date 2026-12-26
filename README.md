@@ -1,61 +1,164 @@
-# Stack-chan Bridge（通用音视频 + 语音动作桥接，内置德州预设）牌局 · Mac mini 桥接服务
+# Stack-chan Bridge
 
-牌桌画面/声音 → MediaMTX → 控制台网页（给 Skydive 看）→ 点动作/填台词 → 豆包「小何 3.0」合成语音 → 推给 Stack-chan 表演。
+给多模态 AI（例如 ChatGPT 桌面版的 Skydive）接上**外置摄像头的眼睛和耳朵**，再给它一个 **Stack-chan 实体语音 / 形象身体**的通用桥接服务。
 
-## 启动 / 停止
+- 外置摄像头（DJI Action、手机、USB 摄像头 + ffmpeg 等）通过 **RTMP** 推到 Mac 上的 [MediaMTX](https://github.com/bluenviron/mediamtx)。
+- 控制台网页以低延迟 WebRTC 播放这路画面和声音，多模态 AI 可以直接“看”和“听”。
+- 在控制台点动作、填台词，或由 AI / 脚本调用 HTTP 接口，服务用**火山引擎豆包 Seed-TTS 3.0**（默认台湾女声「湾湾小何」）合成语音，再通过 WebSocket 把「说什么 + 表情 + 灯色 + 音频地址」推给 Stack-chan 表演。
+- 场景（通用助手、德州扑克……）全部放在 `presets/*.json`，核心代码与具体场景无关。
+
+## 架构
+
+```
+摄像头 / 手机 ──RTMP──▶ MediaMTX (:1935)
+                           │ WebRTC (:8889)
+                           ▼
+                 控制台网页 /  ──同源代理 /live/*──▶ 多模态 AI 观看
+                           │
+        浏览器 / AI / 脚本 ──POST /api/speak──▶ server.py (:8080)
+                                                  │ 豆包 TTS → audio_cache/<id>.mp3 + <id>.wav (24kHz 单声道 16-bit)
+                                                  ▼
+                                   WebSocket /ws/stackchan ──▶ Stack-chan（表情 / 灯效 / 播放语音）
+```
+
+```
+stackchan-bridge/
+├── server.py          # 通用核心：HTTP API、TTS、WebSocket、/live 代理、预设加载
+├── static/index.html  # 控制台网页（含场景预设下拉框）
+├── presets/           # 场景预设
+│   ├── default.json   # 通用 AI 桌面伙伴
+│   └── poker.json     # 德州扑克示例
+├── mediamtx.yml       # MediaMTX 配置（RTMP 收流 + WebRTC 播放，all_others 允许任意路径）
+├── start.sh / stop.sh
+└── .env.example
+```
+
+## 快速开始
+
+依赖：macOS（用 `afconvert` 转 WAV，没有时回退 `ffmpeg`）、Python 3、`brew install mediamtx`。
 
 ```bash
-cd ~/Developers/stackchan-bridge
+git clone https://github.com/hellosa/stackchan-bridge.git
+cd stackchan-bridge
+cp .env.example .env
+# 编辑 .env，填入 VOLCENGINE_DOUBAO_TTS_API_KEY=...
 ./start.sh -d     # 后台启动 MediaMTX + server.py，日志在 logs/
 ./stop.sh         # 停止
 ```
 
-前台运行用 `./start.sh`，Ctrl+C 一起停。
+前台运行用 `./start.sh`，Ctrl+C 一起停。首次启动会自动创建 `.venv` 并安装 `aiohttp`。
 
-## 地址（把 <MacIP> 换成 Mac mini 局域网 IP，可用 `curl -s localhost:8080/api/status` 查看 `lan_ip`）
+`/api/status` 里的 `has_tts_key` 为 true 表示已读到 Key。Key 只从环境变量或 `.env` 读取，`.env` 已被 `.gitignore` 忽略。
+
+## 地址
+
+把 `<MacIP>` 换成 Mac 的局域网 IP，可用 `curl -s localhost:8080/api/status` 查看 `lan_ip`。`<stream_path>` 默认为 `cam`。
 
 | 用途 | 地址 |
 |---|---|
-| Skydive 控制台网页 | http://<MacIP>:8080/ |
-| DJI Action（DJI Mimo RTMP 直播）推流 | rtmp://<MacIP>:1935/table |
-| 牌桌视频直接观看（WebRTC） | http://<MacIP>:8889/table/?muted=false |
+| 控制台网页 | http://<MacIP>:8080/ |
+| 摄像头 RTMP 推流 | rtmp://<MacIP>:1935/<stream_path> |
+| 摄像头 RTSP 推流 | rtsp://<MacIP>:8554/<stream_path>（需在 `mediamtx.yml` 中设 `rtsp: true`） |
+| 视频直接观看（WebRTC） | http://<MacIP>:8889/<stream_path>/?muted=false |
+| 视频同源代理 | http://<MacIP>:8080/live/<stream_path>/?muted=false |
 | Stack-chan WebSocket | ws://<MacIP>:8080/ws/stackchan |
 | 状态接口 | http://<MacIP>:8080/api/status |
 
-注意：MediaMTX 播放页默认静音，要听牌桌声音请加 `?muted=false`。控制台里的视频通过 `/live/` 同源代理嵌入，已默认带声音，并支持静音/防回声。
+MediaMTX 的 `paths` 使用 `all_others`，所以任意 `STREAM_PATH` 都可以推流和播放。
 
-## 豆包 API Key
+注意：MediaMTX 播放页默认静音，要听现场声音请加 `?muted=false`。控制台里的视频通过 `/live/` 同源代理嵌入，已默认带声音，并支持手动静音和发声时自动防回声静音。
 
-服务从环境变量 `VOLCENGINE_DOUBAO_TTS_API_KEY` 读取；没有时读取项目目录下的 `.env`：
+## 配置（.env 或环境变量）
 
-```bash
-cp .env.example .env
-# 编辑 .env，填入 VOLCENGINE_DOUBAO_TTS_API_KEY=...
-./stop.sh && ./start.sh -d
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `VOLCENGINE_DOUBAO_TTS_API_KEY` | 无 | 豆包语音 API Key，合成语音必需 |
+| `STACKCHAN_PORT` | `8080` | 桥接服务端口 |
+| `STREAM_PATH` | `cam` | MediaMTX 推流路径 |
+| `PRESET` | `default` | 控制台初始场景预设；解析动作时的优先预设 |
+| `VOICE_ID` | `multi_female_xiaohe_taiwan_v3_uranus_bigtts` | 默认 TTS 音色 |
+
+## 场景预设 presets/*.json
+
+```json
+{
+  "id": "default",
+  "name": "通用助手",
+  "description": "通用 AI 桌面伙伴",
+  "actions": {
+    "greet": { "label": "打招呼", "expression": "happy", "led": "#22c55e" }
+  },
+  "quick_phrases": [
+    { "text": "你好呀，今天过得怎么样？", "action": "greet" }
+  ]
+}
 ```
 
-`/api/status` 里的 `has_tts_key` 为 true 表示已读到。
+- 文件名（不含 `.json`）就是预设 id，只能包含字母、数字、`_`、`-`。
+- `actions`：动作名 → 显示文字 `label`、表情 `expression`、灯色 `led`（`#RRGGBB`）。
+- `quick_phrases`：控制台的常用台词按钮，`action` 可省略。
+- 新增或修改预设后**不用重启**，控制台每 10 秒自动重新读取，也可以点预设旁边的 ↻。
+- 内置 `presets/default.json`（通用助手）和示例 `presets/poker.json`（德州扑克：思考 / 过牌 / 跟注 / 加注 / 全下 / 弃牌）。
+
+核心动作（不依赖任何预设）`core_actions`：
+
+| 动作 | 表情 | 灯色 |
+|---|---|---|
+| `idle` | neutral | #ffffff |
+| `neutral` | neutral | #ffffff |
+| `thinking` | thinking | #3b82f6 |
+| `happy` | happy | #22c55e |
+| `confident` | confident | #ff3300 |
+| `excited` | excited | #f59e0b |
+| `sad` | sad | #64748b |
+| `surprised` | surprised | #a855f7 |
 
 ## 接口
 
+### GET /api/status
+返回服务状态、局域网 IP、`stream_path`、`rtmp_url`、`webrtc_url`、`live_url`、Stack-chan 连接数、`has_tts_key`、`default_preset`、`presets` 摘要和 `core_actions`。
+
+### GET /api/presets
+```json
+{ "ok": true, "default_preset": "default", "core_actions": { "...": {} }, "presets": [ { "id": "default", "name": "通用助手", "actions": {}, "quick_phrases": [] } ] }
+```
+
 ### POST /api/speak
 ```json
-{ "action": "raise", "text": "加注！", "expression": "confident", "led": "#ff3300", "voice_id": "multi_female_xiaohe_taiwan_v3_uranus_bigtts" }
+{ "text": "你好，我是 Stack-chan。", "action": "happy" }
 ```
-- `action`：think / check / call / raise / allin / fold（决定默认表情和灯色）
-- `text` 可为空：只做动作，不合成语音
-- `expression`、`led`、`voice_id` 可省略
-- 生成 `audio_cache/<id>.mp3`，并用 `afconvert` 转成 24kHz 单声道 16-bit `audio_cache/<id>.wav`
-
-### Stack-chan 收到的 WebSocket 指令
 ```json
-{ "event": "speak", "id": "20261226-140000-abc123", "action": "raise", "expression": "confident", "led": "#ff3300", "text": "加注！", "audio_url": "http://<MacIP>:8080/audio/<id>.wav", "mp3_url": "http://<MacIP>:8080/audio/<id>.mp3" }
+{ "preset": "poker", "action": "raise", "text": "加注！", "expression": "confident", "led": "#ff3300", "voice_id": "multi_female_xiaohe_taiwan_v3_uranus_bigtts" }
 ```
+- `action`：默认 `idle`。解析顺序：请求里的 `preset` → `PRESET` 指定的默认预设 → 其他预设 → 核心动作。都找不到时表情为 `neutral`、灯色 `#ffffff`。
+- `preset`：可选，指定在哪个预设里查找 `action`。
+- `expression`、`led`：可选，显式指定时覆盖动作解析结果，AI 或脚本可以自由驱动任意表情和灯色。
+- `text` 可为空：只做动作，不合成语音；最长 500 字。
+- `voice_id` 可省略。
+- 生成 `audio_cache/<id>.mp3`，并转成 24kHz 单声道 16-bit `audio_cache/<id>.wav`。
 
-### Stack-chan 回传
+### GET /audio/<id>.wav 或 /audio/<id>.mp3
+下载合成的音频。
+
+## WebSocket 协议
+
+### Stack-chan：/ws/stackchan
+连接成功后服务端发送 `hello`，包含 `core_actions`、`default_preset` 和全部 `presets`。
+
+每次发声 / 动作，Stack-chan 收到：
+```json
+{ "event": "speak", "id": "20261226-140000-abc123", "action": "happy", "expression": "happy", "led": "#22c55e", "text": "你好，我是 Stack-chan。", "audio_url": "http://<MacIP>:8080/audio/<id>.wav", "mp3_url": "http://<MacIP>:8080/audio/<id>.mp3" }
+```
+`audio_url` 在只做动作时为 `null`。
+
+Stack-chan 回传：
 - 播完：`{"event": "done", "id": "<id>"}` → 转发给控制台，解除防回声静音
 - 心跳：`{"event": "ping"}` → 回复 `{"event": "pong"}`（服务端也有 WebSocket ping/pong）
 
+### 控制台：/ws/ui
+推送 `status`、`history`、`speak`、`done`、`stackchan` 上下线事件，用于实时刷新界面和防回声静音。
+
 ## 控制台说明
-- 左侧：牌桌视频；「刷新视频」「手动静音」「发声时自动防回声静音」
-- 右侧：Stack-chan 在线状态、豆包 Key 状态、本机试听开关（Stack-chan 离线时默认由网页播放语音）、6 个动作按钮、常用台词、台词输入框（回车发送）、最近发送记录
+- 顶部：「场景预设」下拉框（选择会记在浏览器 localStorage，否则使用服务端 `default_preset`）和推流地址。
+- 左侧：实时视频；「刷新视频」「手动静音」「发声时自动防回声静音」。
+- 右侧：Stack-chan 在线状态、豆包 Key 状态、当前预设、本机试听开关（Stack-chan 离线时默认由网页播放语音）、当前预设的动作按钮和常用台词、台词输入框（回车发送）、最近发送记录。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Stack-chan 德州牌局：一键启动 MediaMTX + 桥接服务
+# Stack-chan Bridge：一键启动 MediaMTX + 桥接服务
 # 用法: ./start.sh          前台运行（Ctrl+C 全部停止）
 #       ./start.sh -d       后台运行，日志写入 logs/
 cd "$(dirname "$0")" || exit 1
@@ -11,6 +11,15 @@ if [ ! -x .venv/bin/python ]; then
 fi
 MTX="$(command -v mediamtx || echo /opt/homebrew/bin/mediamtx)"
 if [ ! -x "$MTX" ]; then echo "未找到 mediamtx，请先 brew install mediamtx"; exit 1; fi
+
+# 推流路径：环境变量 STREAM_PATH > .env 中的 STREAM_PATH > 默认 cam
+if [ -z "${STREAM_PATH:-}" ] && [ -f .env ]; then
+  STREAM_PATH="$(grep -E '^[[:space:]]*STREAM_PATH[[:space:]]*=' .env | tail -n 1 | cut -d= -f2- | tr -d ' "'"'"'')"
+fi
+STREAM_PATH="${STREAM_PATH:-cam}"
+STREAM_PATH="${STREAM_PATH#/}"
+STREAM_PATH="${STREAM_PATH%/}"
+case "$STREAM_PATH" in (*[!A-Za-z0-9_-]*|"") STREAM_PATH="cam" ;; esac
 
 # 已在运行则先停掉旧进程（只停本项目启动的）
 ./stop.sh >/dev/null 2>&1
@@ -24,7 +33,9 @@ if [ "$1" = "-d" ]; then
   echo $! > logs/server.pid
   sleep 2
   IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
-  echo "已后台启动。控制台: http://${IP}:8080/   DJI 推流: rtmp://${IP}:1935/table"
+  echo "已后台启动。"
+  echo "控制台: http://${IP}:8080/"
+  echo "RTMP 推流: rtmp://${IP}:1935/${STREAM_PATH}"
   echo "停止: ./stop.sh"
   exit 0
 fi

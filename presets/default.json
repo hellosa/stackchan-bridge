@@ -1,0 +1,75 @@
+{
+  "id": "default",
+  "name": "通用助手",
+  "description": "通用 AI 桌面伙伴 / 桌面助手：打招呼、思考、提醒、欢呼、安慰等日常互动。",
+  "actions": {
+    "greet": {
+      "label": "打招呼",
+      "expression": "happy",
+      "led": "#22c55e"
+    },
+    "thinking": {
+      "label": "思考",
+      "expression": "thinking",
+      "led": "#3b82f6"
+    },
+    "remind": {
+      "label": "提醒",
+      "expression": "surprised",
+      "led": "#a855f7"
+    },
+    "cheer": {
+      "label": "欢呼",
+      "expression": "excited",
+      "led": "#f59e0b"
+    },
+    "comfort": {
+      "label": "安慰",
+      "expression": "sad",
+      "led": "#64748b"
+    },
+    "idle": {
+      "label": "待机",
+      "expression": "neutral",
+      "led": "#ffffff"
+    }
+  },
+  "quick_phrases": [
+    {
+      "text": "你好呀，今天过得怎么样？",
+      "action": "greet"
+    },
+    {
+      "text": "我在呢，有什么可以帮你的吗？",
+      "action": "greet"
+    },
+    {
+      "text": "嗯…让我想想。",
+      "action": "thinking"
+    },
+    {
+      "text": "提醒你一下，该休息一会儿啦。",
+      "action": "remind"
+    },
+    {
+      "text": "记得喝水哦！",
+      "action": "remind"
+    },
+    {
+      "text": "太棒了！",
+      "action": "cheer"
+    },
+    {
+      "text": "耶！我们做到了！",
+      "action": "cheer"
+    },
+    {
+      "text": "没关系的，慢慢来。",
+      "action": "comfort"
+    },
+    {
+      "text": "辛苦啦，抱抱你。",
+      "action": "comfort"
+    }
+  ]
+}
