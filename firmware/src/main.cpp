@@ -260,12 +260,14 @@ static void sendJson(JsonDocument& doc)
     ws.sendTXT(out);
 }
 
-static void sendDone(const String& id, bool stopped)
+static void sendDone(const String& id, bool stopped, const String& err = "", size_t audioLen = 0)
 {
     JsonDocument doc;
     doc["event"] = "done";
     doc["id"] = id;
     if (stopped) doc["stopped"] = true;
+    if (err.length()) doc["error"] = err;
+    if (audioLen > 0) doc["audio_len"] = (unsigned long)audioLen;
     sendJson(doc);
 }
 
@@ -276,6 +278,9 @@ static void sendHello()
     doc["device"] = "M5StackChan";
     doc["firmware"] = FW_NAME;
     doc["version"] = FW_VERSION;
+    doc["psram"] = (unsigned long)ESP.getPsramSize();
+    doc["free_psram"] = (unsigned long)ESP.getFreePsram();
+    doc["free_heap"] = (unsigned long)ESP.getFreeHeap();
     sendJson(doc);
 }
 
@@ -292,32 +297,39 @@ static String resolveUrl(const String& url)
     return base + "/" + url;
 }
 
-// 下载 WAV 到 PSRAM。成功返回缓冲区（调用方负责 free），失败返回 nullptr。
-static uint8_t* downloadWav(const String& url, size_t& outLen)
+// 下载 WAV 到 PSRAM（无 PSRAM 时回退到普通 heap）。成功返回缓冲区，失败写入 errOut。
+static uint8_t* downloadWav(const String& url, size_t& outLen, String& errOut)
 {
     outLen = 0;
+    errOut = "";
     HTTPClient http;
+    http.useHTTP10(true);
     http.setTimeout(8000);
     if (!http.begin(url)) {
+        errOut = "bad_url";
         Serial.println("[audio] bad url");
         return nullptr;
     }
     int code = http.GET();
     if (code != HTTP_CODE_OK) {
+        errOut = String("http_") + code;
         Serial.printf("[audio] HTTP %d\n", code);
         http.end();
         return nullptr;
     }
     int declared = http.getSize();
     if (declared > (int)MAX_AUDIO_BYTES) {
+        errOut = String("too_large_") + declared;
         Serial.printf("[audio] too large: %d\n", declared);
         http.end();
         return nullptr;
     }
-    size_t cap = declared > 0 ? (size_t)declared : MAX_AUDIO_BYTES;
+    size_t cap = declared > 0 ? (size_t)declared : (256 * 1024);
     uint8_t* buf = (uint8_t*)ps_malloc(cap);
+    if (!buf) buf = (uint8_t*)malloc(cap);
     if (!buf) {
-        Serial.println("[audio] ps_malloc failed");
+        errOut = String("oom_cap_") + (unsigned long)cap + "_psram_" + (unsigned long)ESP.getFreePsram() + "_heap_" + (unsigned long)ESP.getFreeHeap();
+        Serial.println("[audio] " + errOut);
         http.end();
         return nullptr;
     }
@@ -325,18 +337,20 @@ static uint8_t* downloadWav(const String& url, size_t& outLen)
     WiFiClient* stream = http.getStreamPtr();
     size_t len = 0;
     uint32_t lastData = millis();
-    while (http.connected() && (declared < 0 || len < (size_t)declared)) {
-        size_t avail = stream->available();
-        if (avail) {
-            if (len + avail > cap) avail = cap - len;
-            if (avail == 0) break;  // 超过上限
-            int n = stream->readBytes(buf + len, avail);
+    while ((http.connected() || stream->available() > 0) && (declared < 0 || len < (size_t)declared)) {
+        int avail = stream->available();
+        if (avail > 0) {
+            size_t toRead = (size_t)avail;
+            if (len + toRead > cap) toRead = cap - len;
+            if (toRead == 0) break;
+            int n = stream->readBytes(buf + len, toRead);
             if (n > 0) {
-                len += n;
+                len += (size_t)n;
                 lastData = millis();
             }
         } else {
-            if (millis() - lastData > 8000) break;
+            if (!http.connected()) break;
+            if (millis() - lastData > 8000) { errOut = "timeout"; break; }
             M5StackChan.update();
             ws.loop();
             delay(2);
@@ -345,8 +359,14 @@ static uint8_t* downloadWav(const String& url, size_t& outLen)
     }
     http.end();
 
-    if (stopRequested || len < 44 || memcmp(buf, "RIFF", 4) != 0) {
-        Serial.printf("[audio] invalid or interrupted, len=%u\n", (unsigned)len);
+    if (stopRequested) {
+        errOut = "stopped";
+        free(buf);
+        return nullptr;
+    }
+    if (len < 44 || memcmp(buf, "RIFF", 4) != 0) {
+        errOut = String("bad_wav_len_") + (unsigned long)len + "_decl_" + declared;
+        Serial.printf("[audio] %s\n", errOut.c_str());
         free(buf);
         return nullptr;
     }
@@ -358,12 +378,12 @@ static uint8_t* downloadWav(const String& url, size_t& outLen)
 // 指令处理
 // ---------------------------------------------------------------------------
 
-static void finishSpeaking(uint8_t* audio, bool stopped)
+static void finishSpeaking(uint8_t* audio, bool stopped, const String& err = "", size_t audioLen = 0)
 {
     if (audio) free(audio);
     speaking = false;
     mouthOpen = false;
-    sendDone(currentId, stopped);
+    sendDone(currentId, stopped, err, audioLen);
     currentExpr = Expr::Neutral;
     setAllLeds(0, 0, 0);
     moveHead(HOME_YAW, HOME_PITCH);
@@ -375,7 +395,6 @@ static void finishSpeaking(uint8_t* audio, bool stopped)
 static void handleSpeak(JsonDocument& doc)
 {
     handlingSpeak = true;
-    // 上一段还在播时收到新指令：先停掉（正常情况下播放是同步的，这里只是兜底）
     if (speaking) M5.Speaker.stop();
 
     const char* id = doc["id"] | "";
@@ -386,7 +405,8 @@ static void handleSpeak(JsonDocument& doc)
     stopRequested = false;
 
     currentExpr = parseExpr(expression && *expression ? expression : action);
-    faceDirty = true;
+    drawFace();
+    faceDirty = false;
 
     uint8_t r, g, b;
     if (parseHexColor(led, r, g, b)) setAllLeds(r, g, b);
@@ -399,8 +419,9 @@ static void handleSpeak(JsonDocument& doc)
 
     uint8_t* audio = nullptr;
     size_t audioLen = 0;
+    String err;
     if (url.length() && !stopRequested) {
-        audio = downloadWav(resolveUrl(url), audioLen);
+        audio = downloadWav(resolveUrl(url), audioLen, err);
     }
 
     bool stopped = stopRequested;
@@ -409,32 +430,45 @@ static void handleSpeak(JsonDocument& doc)
         mouthOpen = true;
         mouthTick = millis();
         drawFace();
-        faceDirty = false;
-        M5.Speaker.playWav(audio, audioLen);
-        uint32_t started = millis();
-        // 等待播放开始（playWav 是异步的）
-        while (!M5.Speaker.isPlaying() && millis() - started < 500) {
-            M5StackChan.update();
-            ws.loop();
-            delay(2);
+        (void)M5.Touch.getDetail().wasClicked();
+        bool ok = M5.Speaker.playWav(audio, audioLen);
+        if (!ok) {
+            err = "playWav_false";
+        } else {
+            uint32_t started = millis();
+            while (!M5.Speaker.isPlaying() && millis() - started < 500) {
+                M5StackChan.update();
+                ws.loop();
+                delay(2);
+            }
+            if (!M5.Speaker.isPlaying()) err = "not_playing";
+            while (M5.Speaker.isPlaying()) {
+                M5StackChan.update();
+                ws.loop();
+                if (stopRequested || M5.Touch.getDetail().wasClicked()) {
+                    M5.Speaker.stop();
+                    stopped = true;
+                    break;
+                }
+                if (millis() - mouthTick > 140) {
+                    mouthTick = millis();
+                    mouthOpen = !mouthOpen;
+                    drawFace();
+                }
+                delay(5);
+            }
         }
-        while (M5.Speaker.isPlaying()) {
+    } else if (!stopped && !url.length()) {
+        // 纯动作指令：保持表情、LED 与舵机姿态 1.5 秒再归位
+        uint32_t t0 = millis();
+        while (millis() - t0 < 1500) {
             M5StackChan.update();
             ws.loop();
-            if (stopRequested || M5.Touch.getDetail().wasClicked() || M5StackChan.TouchSensor.wasPressed()) {
-                M5.Speaker.stop();
-                stopped = true;
-                break;
-            }
-            if (millis() - mouthTick > 140) {
-                mouthTick = millis();
-                mouthOpen = !mouthOpen;
-                drawFace();
-            }
-            delay(5);
+            if (stopRequested) { stopped = true; break; }
+            delay(10);
         }
     }
-    finishSpeaking(audio, stopped);
+    finishSpeaking(audio, stopped, err, audioLen);
     handlingSpeak = false;
 
     if (pendingSpeak.length()) {
