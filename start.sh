@@ -16,7 +16,7 @@ if [ ! -x "$MTX" ]; then echo "未找到 mediamtx，请先 brew install mediamtx
 if [ -z "${STREAM_PATH:-}" ] && [ -f .env ]; then
   STREAM_PATH="$(grep -E '^[[:space:]]*STREAM_PATH[[:space:]]*=' .env | tail -n 1 | cut -d= -f2- | tr -d ' "'"'"'')"
 fi
-STREAM_PATH="${STREAM_PATH:-cam}"
+STREAM_PATH="${STREAM_PATH:-live/cam}"
 STREAM_PATH="${STREAM_PATH#/}"
 STREAM_PATH="${STREAM_PATH%/}"
 case "$STREAM_PATH" in (*[!A-Za-z0-9_-]*|"") STREAM_PATH="cam" ;; esac

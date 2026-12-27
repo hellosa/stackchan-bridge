@@ -74,7 +74,7 @@ PORT = int(os.environ.get("STACKCHAN_PORT", "8080"))
 
 
 def stream_path() -> str:
-    p = os.environ.get("STREAM_PATH", "cam").strip().strip("/")
+    p = os.environ.get("STREAM_PATH", "live/cam").strip().strip("/")
     return p if SAFE_STREAM.match(p) else "cam"
 
 
