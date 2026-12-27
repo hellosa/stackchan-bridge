@@ -19,7 +19,7 @@ fi
 STREAM_PATH="${STREAM_PATH:-live/cam}"
 STREAM_PATH="${STREAM_PATH#/}"
 STREAM_PATH="${STREAM_PATH%/}"
-case "$STREAM_PATH" in (*[!A-Za-z0-9_-]*|"") STREAM_PATH="cam" ;; esac
+case "$STREAM_PATH" in (*[!A-Za-z0-9_/-]*|*//*|"") STREAM_PATH="live/cam" ;; esac
 
 # 已在运行则先停掉旧进程（只停本项目启动的）
 ./stop.sh >/dev/null 2>&1

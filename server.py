@@ -35,7 +35,7 @@ BUILTIN_VOICE = "multi_female_xiaohe_taiwan_v3_uranus_bigtts"
 TTS_URL = "https://voice.cn-beijing.volces.com/api/v3/text-to-speech/{voice_id}/streaming"
 SAFE_NAME = re.compile(r"^[A-Za-z0-9_\-]+\.(wav|mp3)$")
 SAFE_VOICE = re.compile(r"^[A-Za-z0-9_\-]+$")
-SAFE_STREAM = re.compile(r"^[A-Za-z0-9_\-]+$")
+SAFE_STREAM = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$")
 SAFE_PRESET = re.compile(r"^[A-Za-z0-9_\-]+$")
 SAFE_LED = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
@@ -75,7 +75,7 @@ PORT = int(os.environ.get("STACKCHAN_PORT", "8080"))
 
 def stream_path() -> str:
     p = os.environ.get("STREAM_PATH", "live/cam").strip().strip("/")
-    return p if SAFE_STREAM.match(p) else "cam"
+    return p if SAFE_STREAM.match(p) else "live/cam"
 
 
 def default_preset_name() -> str:
