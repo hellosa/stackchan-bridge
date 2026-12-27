@@ -342,6 +342,14 @@ def _handle_tts_line(line: bytes, chunks: list):
 
 
 def convert_to_wav(mp3: Path, wav: Path):
+    ffmpeg = shutil.which("ffmpeg") or ("/opt/homebrew/bin/ffmpeg" if os.path.exists("/opt/homebrew/bin/ffmpeg") else None)
+    if ffmpeg:
+        r = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(mp3), "-ac", "1", "-ar", "24000",
+                            "-sample_fmt", "s16", "-fflags", "+bitexact", "-flags:a", "+bitexact", str(wav)],
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode == 0 and wav.exists() and wav.stat().st_size > 44:
+            return "ffmpeg"
+        log.warning("ffmpeg failed: %s", r.stderr.strip()[:300])
     afconvert = shutil.which("afconvert") or "/usr/bin/afconvert"
     if os.path.exists(afconvert):
         r = subprocess.run([afconvert, "-f", "WAVE", "-d", "LEI16@24000", "-c", "1", str(mp3), str(wav)],
@@ -349,13 +357,6 @@ def convert_to_wav(mp3: Path, wav: Path):
         if r.returncode == 0 and wav.exists() and wav.stat().st_size > 44:
             return "afconvert"
         log.warning("afconvert failed: %s", r.stderr.strip()[:300])
-    ffmpeg = shutil.which("ffmpeg")
-    if ffmpeg:
-        r = subprocess.run([ffmpeg, "-y", "-loglevel", "error", "-i", str(mp3), "-ac", "1", "-ar", "24000",
-                            "-sample_fmt", "s16", str(wav)], capture_output=True, text=True, timeout=60)
-        if r.returncode == 0 and wav.exists() and wav.stat().st_size > 44:
-            return "ffmpeg"
-        log.warning("ffmpeg failed: %s", r.stderr.strip()[:300])
     raise web.HTTPInternalServerError(
         text=json.dumps({"ok": False, "error": "wav_convert_failed"}, ensure_ascii=False),
         content_type="application/json")
@@ -463,9 +464,10 @@ async def ws_stackchan(request):
             if ev == "ping":
                 await ws.send_str(json.dumps({"event": "pong", "ts": time.time()}))
             elif ev == "done":
-                log.info("stackchan done id=%s from %s", obj.get("id"), ip)
+                log.info("stackchan done id=%s from %s info=%s", obj.get("id"), ip, {k: v for k, v in obj.items() if k not in ("event", "id")})
                 await hub.to_ui({"event": "done", "id": obj.get("id"), "from": ip})
             elif ev == "hello":
+                log.info("stackchan hello from %s: %s", ip, obj)
                 pass
             else:
                 await hub.to_ui({"event": "stackchan_msg", "from": ip, "data": obj})
