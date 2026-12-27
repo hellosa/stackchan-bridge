@@ -132,7 +132,7 @@ function applyMute() {
 }
 function liveUrl(s) {
   const sp = (s && s.stream_path) || "cam";
-  return (s && s.live_url) || ("/live/" + encodeURIComponent(sp) + "/?muted=false&autoplay=true&controls=false");
+  return (s && s.live_url) || ("/live/" + encodeURIComponent(sp) + "/?muted=true&autoplay=true&controls=true");
 }
 function setLive(s, force) {
   const url = liveUrl(s);

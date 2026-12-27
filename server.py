@@ -251,7 +251,7 @@ def status_payload(h: Hub):
         "rtmp_url": f"rtmp://{ip}:1935/{sp}",
         "rtsp_url": f"rtsp://{ip}:8554/{sp}",
         "webrtc_url": f"http://{ip}:8889/{sp}/",
-        "live_url": f"/live/{sp}/?muted=false&autoplay=true&controls=false",
+        "live_url": f"/live/{sp}/?muted=true&autoplay=true&controls=true",
         "stackchan_ws_url": f"ws://{ip}:{PORT}/ws/stackchan",
         "stackchan_count": len(h.stackchan),
         "stackchan_clients": h.stackchan_list(),
@@ -533,7 +533,7 @@ async def mediamtx_proxy(request):
 
 
 async def live_redirect(request):
-    raise web.HTTPFound(f"/live/{stream_path()}/?muted=false&autoplay=true&controls=false")
+    raise web.HTTPFound(f"/live/{stream_path()}/?muted=true&autoplay=true&controls=true")
 
 
 async def on_startup(app):
